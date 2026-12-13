@@ -215,7 +215,6 @@
       },
     })
     graph = instance
-    instance.setLegendCollapsed(legendCollapsed)
     instance.rebuild(true)
     return () => {
       instance.destroy()
@@ -287,7 +286,7 @@
 />
 
 <div class="sg">
-  <!-- 单行紧凑工具栏 -->
+  <!-- 窄栏里视图切换单独占一行 -->
   <div class="bar">
     <div class="modes" role="tablist" aria-label="图谱模式">
       <button
@@ -301,7 +300,6 @@
       </button>
       <button class:on={mode === 'ego'} onclick={() => (mode = 'ego')}>聚焦网</button>
       <button class:on={mode === 'covenant'} onclick={() => (mode = 'covenant')}>阵营星图</button>
-      <button class:on={mode === 'global'} onclick={() => (mode = 'global')}>全局网</button>
     </div>
 
     <div class="g-search">
@@ -499,14 +497,12 @@
             {squad.includes(op.name) ? '✓ 已在编队' : '+ 加入编队'}
           </button>
         {/if}
-      {:else if mode === 'covenant'}
+      {:else}
         {@const cov = data.covById.get(centerCov)}
         {#if cov}
           <span class="hpill hi"><img src={asset.bond(cov.id)} alt="" />阵营星图：{cov.name}</span>
           <button class="hpill act" onclick={() => (mode = 'ego')}>回到 {centerOp}</button>
         {/if}
-      {:else}
-        <span class="hpill hi">全局拓扑网 · {data.covenants.length} 盟约 · 拖拽节点可互动</span>
       {/if}
     </div>
 
@@ -519,13 +515,7 @@
 
     <!-- 可折叠图例 -->
     <div class="legend" class:collapsed={legendCollapsed}>
-      <button
-        class="ltog"
-        onclick={() => {
-          legendCollapsed = !legendCollapsed
-          graph?.setLegendCollapsed(legendCollapsed)
-        }}
-      >
+      <button class="ltog" onclick={() => (legendCollapsed = !legendCollapsed)}>
         图例 {legendCollapsed ? '▸' : '▾'}
       </button>
       {#if !legendCollapsed}
@@ -575,8 +565,8 @@
   .sg {
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 108px);
-    min-height: 460px;
+    height: 100%;
+    min-height: min-content;
     background: var(--bg-0);
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-md, 6px);
@@ -591,7 +581,7 @@
     padding: 6px 8px;
     background: var(--bg-1);
     border-bottom: 1px solid var(--line);
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .modes {
@@ -834,6 +824,24 @@
     accent-color: var(--mint);
   }
 
+  @container (max-width: 580px) {
+    .modes {
+      flex-basis: 100%;
+    }
+    .modes button {
+      flex: 1;
+    }
+    .g-search {
+      flex-basis: 96px;
+    }
+    .bar-r {
+      position: relative;
+    }
+    .g-pop-wrap {
+      position: static;
+    }
+  }
+
   /* 8 人上阵编队条 */
   .dock {
     flex: none;
@@ -850,9 +858,11 @@
     align-items: center;
     gap: 4px;
     flex: none;
+    max-width: 100%;
   }
   .slot {
     position: relative;
+    min-width: 0;
     width: 34px;
     height: 34px;
     border-radius: 4px;
@@ -931,10 +941,18 @@
 
   .dock-covs {
     flex: 1 1 200px;
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
+  }
+  @container (max-width: 580px) {
+    .dock-covs {
+      flex-basis: 100%;
+      max-height: 100px;
+      overflow-y: auto;
+    }
   }
   .scov {
     display: inline-flex;
@@ -978,6 +996,7 @@
   }
   .dock-ops {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     margin-left: auto;
@@ -986,8 +1005,8 @@
   /* 画布舞台 */
   .stage {
     position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
+    flex: 1;
+    min-height: 240px;
     overflow: hidden;
     cursor: grab;
   }
@@ -998,6 +1017,8 @@
     cursor: pointer;
   }
   canvas {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
@@ -1067,6 +1088,7 @@
     position: absolute;
     left: 8px;
     bottom: 8px;
+    max-width: calc(100% - 56px);
     background: rgb(var(--bg-0-rgb) / 0.88);
     border: 1px solid var(--line-soft);
     border-radius: 5px;

@@ -184,7 +184,7 @@
   const filtered = $derived(tiers.length + bonds.length + timings.length + roles.length + +noCore + (onlyTracked ? 1 : 0) + (onlyFocus ? 1 : 0) + (hideBanned ? 1 : 0) + (onlyIncomplete ? 1 : 0) + (cat ? 1 : 0) + (q ? 1 : 0) + (bKind ? 1 : 0) + (bCoin !== null ? 1 : 0))
 </script>
 
-<div class="page">
+<div class="page" class:graph={kind === 'graph'}>
   <!-- 只让类型切换和搜索吸顶，筛选条件随页面滚走，免得占掉半屏 -->
   <div class="top" bind:clientHeight={topH}>
     <Seg items={kinds} value={kind} onchange={pick} height={26} />
@@ -199,7 +199,7 @@
     {/if}
   </div>
   {#key kind}
-  <div in:fly={{ x: 24 * dir, duration: 220, easing: cubicOut }}>
+  <div class:graphBody={kind === 'graph'} in:fly={{ x: 24 * dir, duration: 220, easing: cubicOut }}>
   {#if kind === 'graph'}
     <SynergyGraph />
   {:else if kind === 'version'}
@@ -538,6 +538,27 @@
   }
   .page {
     padding: 0 10px 24px;
+  }
+  /* 只让图谱撑满主滚动区，给顶栏和图鉴页签留出实际高度。 */
+  :global(main > div):has(> .page.graph),
+  .page.graph {
+    height: 100%;
+  }
+  .page.graph {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 10px;
+  }
+  .graph .top {
+    flex: none;
+  }
+  .graphBody {
+    flex: 1;
+  }
+  @container (max-width: 500px) {
+    .top :global(.seg em) {
+      display: none;
+    }
   }
   .filters {
     display: flex;

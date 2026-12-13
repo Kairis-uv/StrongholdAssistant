@@ -1,9 +1,9 @@
 // 羁绊图谱画布引擎：按当前皮肤的 CSS 令牌实时配色，零外部依赖。
-// 支持四种视图：8 人编队协同网（squad）、单干员聚焦网（ego）、阵营星图（covenant）、全局拓扑网（global）。
+// 支持三种视图：8 人编队协同网（squad）、单干员聚焦网（ego）、阵营星图（covenant）。
 import type { Covenant, CovenantId, Operator, Tier } from './api'
 import { asset } from './assets'
 
-export type GraphMode = 'squad' | 'ego' | 'covenant' | 'global'
+export type GraphMode = 'squad' | 'ego' | 'covenant'
 export const MAX_SQUAD = 8
 
 export interface SquadCovenantEntry {
@@ -67,20 +67,16 @@ export interface GraphNode {
     | 'center-cov'
     | 'primary-cov'
     | 'bridge-cov'
-    | 'global-cov'
     | 'squad-cov'
     | 'squad-op'
     | 'squad-bridge-cand'
     | 'squad-cand'
     | 'shared-op'
     | 'member-op'
-    | 'global-op'
   key: string // 干员名或盟约 id
   label: string
   x: number
   y: number
-  vx: number
-  vy: number
   r: number
   pinned: boolean
   op?: Operator
@@ -354,6 +350,7 @@ export class SynergyGraphCanvas {
   private panX = 0
   private panY = 0
   private zoom = 1
+  private minZoom = 0.24
   private hasCam = false
   private camAnim: {
     start: number
@@ -380,11 +377,9 @@ export class SynergyGraphCanvas {
   private lastClickAt = 0
   private lastClickId = ''
 
-  private simAlpha = 0
   private raf = 0
   private dirty = true
   private ro: ResizeObserver
-  private legendCollapsed = false
   private destroyed = false
 
   constructor(
@@ -402,7 +397,10 @@ export class SynergyGraphCanvas {
 
     this.bindEvents()
     this.resize()
-    this.ro = new ResizeObserver(() => this.resize())
+    this.ro = new ResizeObserver(() => {
+      this.resize()
+      this.fitToView(false)
+    })
     this.ro.observe(stage)
     this.loop()
   }
@@ -416,10 +414,6 @@ export class SynergyGraphCanvas {
   refreshPalette() {
     this.palette = readGraphPalette()
     this.dirty = true
-  }
-
-  setLegendCollapsed(collapsed: boolean) {
-    this.legendCollapsed = collapsed
   }
 
   updateOptions(opts: GraphOptions, rebuildLayout: boolean, shouldFit = false) {
@@ -446,7 +440,7 @@ export class SynergyGraphCanvas {
     return { x: (sx - this.panX) / this.zoom, y: (sy - this.panY) / this.zoom }
   }
 
-  fitToView(sidePad = 48, animate = true) {
+  fitToView(animate = true) {
     if (!this.nodes.length) return
     let minX = Infinity
     let maxX = -Infinity
@@ -460,13 +454,18 @@ export class SynergyGraphCanvas {
       if (n.y - my < minY) minY = n.y - my
       if (n.y + my + 14 > maxY) maxY = n.y + my + 14
     }
-    const topPad = 48
-    const bottomPad = this.legendCollapsed ? 42 : 80
+    // 窄栏的摘要和图例会换行，按实际边界留出画布空间。
+    const stage = this.stage.getBoundingClientRect()
+    const topPad = this.stage.querySelector('.hud')!.getBoundingClientRect().bottom - stage.top + 8
+    const bottomPad = stage.bottom - this.stage.querySelector('.ltog')!.getBoundingClientRect().top + 8
+    const sidePad = this.width < 520 ? 12 : 48
     const bw = Math.max(maxX - minX, 200)
     const bh = Math.max(maxY - minY, 200)
-    const aw = Math.max(180, this.width - sidePad * 2)
-    const ah = Math.max(160, this.height - topPad - bottomPad)
-    const targetZoom = Math.max(0.28, Math.min(1.2, Math.min(aw / bw, ah / bh)))
+    const aw = this.width - sidePad * 2
+    const ah = this.height - topPad - bottomPad
+    if (aw <= 0 || ah <= 0) return
+    const targetZoom = Math.min(1.2, aw / bw, ah / bh)
+    this.minZoom = Math.min(0.24, targetZoom)
     const cx = (minX + maxX) / 2
     const cy = (minY + maxY) / 2
     const targetPanX = sidePad + aw / 2 - cx * targetZoom
@@ -498,17 +497,16 @@ export class SynergyGraphCanvas {
   zoomAt(factor: number, sx = this.width / 2, sy = this.height / 2) {
     this.camAnim = null
     const before = this.screenToWorld(sx, sy)
-    this.zoom = Math.max(0.24, Math.min(2.6, this.zoom * factor))
+    this.zoom = Math.max(this.minZoom, Math.min(2.6, this.zoom * factor))
     this.panX = sx - before.x * this.zoom
     this.panY = sy - before.y * this.zoom
     this.dirty = true
   }
 
-  private addNode(n: Omit<GraphNode, 'vx' | 'vy'>) {
-    const full: GraphNode = { ...n, vx: 0, vy: 0 }
-    this.nodes.push(full)
-    this.nodeMap.set(full.id, full)
-    return full
+  private addNode(n: GraphNode) {
+    this.nodes.push(n)
+    this.nodeMap.set(n.id, n)
+    return n
   }
 
   private addEdge(from: string, to: string, kind: GraphEdge['kind'], covKind: 'core' | 'extra') {
@@ -534,16 +532,10 @@ export class SynergyGraphCanvas {
 
     if (this.opts.mode === 'squad') {
       this.buildSquad()
-      this.simAlpha = 0
     } else if (this.opts.mode === 'ego') {
       this.buildEgo()
-      this.simAlpha = 0
-    } else if (this.opts.mode === 'covenant') {
-      this.buildCovenant()
-      this.simAlpha = 0
     } else {
-      this.buildGlobal()
-      this.simAlpha = 0.24
+      this.buildCovenant()
     }
 
     for (const n of this.nodes) this.adj.set(n.id, new Set())
@@ -553,8 +545,7 @@ export class SynergyGraphCanvas {
     }
 
     if (shouldFit) {
-      this.resize()
-      this.fitToView(this.opts.mode === 'global' ? 40 : 52)
+      this.fitToView()
     } else {
       this.dirty = true
     }
@@ -949,154 +940,6 @@ export class SynergyGraphCanvas {
     deoverlap(this.nodes, 24, 36, 26)
   }
 
-  private buildGlobal() {
-    const cores = this.data.covenants.filter((c) => c.kind === 'core')
-    const extras = this.data.covenants.filter((c) => c.kind === 'extra')
-
-    cores.forEach((c, i) => {
-      const a = (Math.PI * 2 * i) / cores.length - Math.PI / 2
-      this.addNode({
-        id: `cov:${c.id}`,
-        type: 'cov',
-        role: 'global-cov',
-        key: c.id,
-        label: c.name,
-        cov: c,
-        x: Math.cos(a) * 340,
-        y: Math.sin(a) * 280,
-        r: 29,
-        pinned: false,
-      })
-    })
-    extras.forEach((c, i) => {
-      const a = (Math.PI * 2 * i) / extras.length - Math.PI / 2 + 0.12
-      this.addNode({
-        id: `cov:${c.id}`,
-        type: 'cov',
-        role: 'global-cov',
-        key: c.id,
-        label: c.name,
-        cov: c,
-        x: Math.cos(a) * 670,
-        y: Math.sin(a) * 510,
-        r: 27,
-        pinned: false,
-      })
-    })
-
-    const ops = this.data.operators.filter((o) => this.allowOp(o))
-    ops.forEach((op, idx) => {
-      const all = [...op.core, ...op.extra]
-      let sx = 0
-      let sy = 0
-      let cnt = 0
-      for (const c of all) {
-        const cn = this.nodeMap.get(`cov:${c}`)
-        if (cn) {
-          sx += cn.x
-          sy += cn.y
-          cnt++
-        }
-      }
-      const a = idx * 2.39996
-      const jr = 55 + (idx % 5) * 18
-      const oid = `op:${op.name}`
-      this.addNode({
-        id: oid,
-        type: 'op',
-        role: 'global-op',
-        key: op.name,
-        label: op.name,
-        op,
-        x: (cnt ? sx / cnt : 0) + Math.cos(a) * jr,
-        y: (cnt ? sy / cnt : 0) + Math.sin(a) * jr,
-        r: 18,
-        pinned: false,
-      })
-      for (const c of all) this.addEdge(oid, `cov:${c}`, 'member', this.data.covById.get(c)?.kind ?? 'extra')
-    })
-
-    for (let i = 0; i < 160; i++) this.stepPhysics(0.86 * (1 - i / 175))
-    deoverlap(this.nodes, 18, 24, 20)
-  }
-
-  private stepPhysics(alpha: number) {
-    const nodes = this.nodes
-    const n = nodes.length
-    for (let i = 0; i < n; i++) {
-      const a = nodes[i]
-      for (let j = i + 1; j < n; j++) {
-        const b = nodes[j]
-        const dx = b.x - a.x
-        const dy = b.y - a.y
-        const d2 = dx * dx + dy * dy + 25
-        const d = Math.sqrt(d2)
-        const bothCov = a.type === 'cov' && b.type === 'cov'
-        const strength = bothCov ? 54000 : a.type === 'cov' || b.type === 'cov' ? 14500 : 5600
-        const f = (strength / d2) * alpha
-        const fx = (dx / d) * f
-        const fy = (dy / d) * f
-        if (!a.pinned && a !== this.dragged) {
-          a.vx -= fx
-          a.vy -= fy
-        }
-        if (!b.pinned && b !== this.dragged) {
-          b.vx += fx
-          b.vy += fy
-        }
-        const minDist = a.r + b.r + (bothCov ? 112 : 22)
-        if (d < minDist) {
-          const p = (minDist - d) * 0.25
-          const px = (dx / d) * p
-          const py = (dy / d) * p
-          if (!a.pinned && a !== this.dragged) {
-            a.x -= px
-            a.y -= py
-          }
-          if (!b.pinned && b !== this.dragged) {
-            b.x += px
-            b.y += py
-          }
-        }
-      }
-    }
-    for (const e of this.edges) {
-      const a = this.nodeMap.get(e.from)
-      const b = this.nodeMap.get(e.to)
-      if (!a || !b) continue
-      const dx = b.x - a.x
-      const dy = b.y - a.y
-      const d = Math.hypot(dx, dy) || 1
-      const f = (d - 136) * 0.042 * alpha
-      const fx = (dx / d) * f
-      const fy = (dy / d) * f
-      if (!a.pinned && a !== this.dragged) {
-        a.vx += fx
-        a.vy += fy
-      }
-      if (!b.pinned && b !== this.dragged) {
-        b.vx -= fx
-        b.vy -= fy
-      }
-    }
-    for (const node of nodes) {
-      if (node.pinned || node === this.dragged) {
-        node.vx = 0
-        node.vy = 0
-        continue
-      }
-      node.vx = (node.vx - node.x * 0.0028 * alpha) * 0.72
-      node.vy = (node.vy - node.y * 0.0028 * alpha) * 0.72
-      const v = Math.hypot(node.vx, node.vy)
-      if (v > 28) {
-        node.vx = (node.vx / v) * 28
-        node.vy = (node.vy / v) * 28
-      }
-      node.x += node.vx
-      node.y += node.vy
-    }
-  }
-
   private loop() {
     if (this.destroyed) return
     if (this.camAnim) {
@@ -1106,11 +949,6 @@ export class SynergyGraphCanvas {
       this.panX = this.camAnim.fromPanX + (this.camAnim.toPanX - this.camAnim.fromPanX) * ease
       this.panY = this.camAnim.fromPanY + (this.camAnim.toPanY - this.camAnim.fromPanY) * ease
       if (t >= 1) this.camAnim = null
-      this.dirty = true
-    }
-    if (this.opts.mode === 'global' && this.simAlpha > 0.004) {
-      this.stepPhysics(this.simAlpha)
-      this.simAlpha *= 0.965
       this.dirty = true
     }
     if (this.dirty) {
@@ -1132,7 +970,7 @@ export class SynergyGraphCanvas {
     ctx.scale(this.zoom, this.zoom)
 
     // 淡辅助轨道圈
-    if (this.opts.mode !== 'global' && this.nodes.length) {
+    if (this.nodes.length) {
       ctx.save()
       ctx.strokeStyle = `rgb(${pal.mintRgb} / 0.09)`
       ctx.lineWidth = 1 / this.zoom
@@ -1197,8 +1035,6 @@ export class SynergyGraphCanvas {
         ? 0.25
         : isStrong
         ? 0.8
-        : this.opts.mode === 'global'
-        ? 0.26
         : 0.48
 
       if (touchesHover) {
@@ -1223,7 +1059,7 @@ export class SynergyGraphCanvas {
         ctx.setLineDash([4, 4])
       } else {
         ctx.strokeStyle = isCore ? `rgb(${pal.goldRgb} / 0.65)` : `rgb(${pal.mintRgb} / 0.6)`
-        ctx.lineWidth = this.opts.mode === 'global' ? 1.05 : 1.5
+        ctx.lineWidth = 1.5
       }
 
       const mx = (a.x + b.x) / 2
@@ -1242,11 +1078,9 @@ export class SynergyGraphCanvas {
     const zRank: Record<GraphNode['role'], number> = {
       'bridge-cov': 1,
       'squad-cand': 2,
-      'global-op': 2,
       'member-op': 3,
       'squad-bridge-cand': 4,
       'shared-op': 4,
-      'global-cov': 5,
       'squad-cov': 6,
       'primary-cov': 6,
       'center-cov': 7,
@@ -1468,30 +1302,27 @@ export class SynergyGraphCanvas {
       ctx.fillText('双', sx, sy + 0.5)
     }
 
-    const showLabel = this.opts.mode !== 'global' || this.zoom >= 0.72 || isHover || isSelected || node.role === 'center'
-    if (showLabel) {
-      const zs = Math.min(1.4, Math.max(0.95, 1 / Math.pow(this.zoom, 0.36)))
-      const label = node.role === 'center' ? `${op.name} · ${op.tier}本` : op.name
-      const fs = (node.role === 'center' ? 12.6 : isSquadOp ? 11.8 : 11) * zs
-      ctx.font = `${node.role === 'center' || isSquadOp ? '700' : '600'} ${fs.toFixed(1)}px ${pal.fontUi}`
-      const pw = ctx.measureText(label).width + 10 * zs
-      const ph = Math.round((node.role === 'center' ? 20 : 17) * zs)
-      const px = node.x - pw / 2
-      const py = node.y + r + 4
+    const zs = Math.min(1.4, Math.max(0.95, 1 / Math.pow(this.zoom, 0.36)))
+    const label = node.role === 'center' ? `${op.name} · ${op.tier}本` : op.name
+    const fs = (node.role === 'center' ? 12.6 : isSquadOp ? 11.8 : 11) * zs
+    ctx.font = `${node.role === 'center' || isSquadOp ? '700' : '600'} ${fs.toFixed(1)}px ${pal.fontUi}`
+    const pw = ctx.measureText(label).width + 10 * zs
+    const ph = Math.round((node.role === 'center' ? 20 : 17) * zs)
+    const px = node.x - pw / 2
+    const py = node.y + r + 4
 
-      drawRoundRect(ctx, px, py, pw, ph, 4)
-      ctx.fillStyle = banned ? 'rgba(69, 10, 10, 0.92)' : pal.bg0
-      ctx.fill()
-      if (isSelected || node.role === 'center' || isHover) {
-        ctx.strokeStyle = banned ? pal.red : pal.mint
-        ctx.lineWidth = 1
-        ctx.stroke()
-      }
-      ctx.fillStyle = banned ? pal.redFg : pal.fg1
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(label, node.x, py + ph / 2 + 0.5)
+    drawRoundRect(ctx, px, py, pw, ph, 4)
+    ctx.fillStyle = banned ? 'rgba(69, 10, 10, 0.92)' : pal.bg0
+    ctx.fill()
+    if (isSelected || node.role === 'center' || isHover) {
+      ctx.strokeStyle = banned ? pal.red : pal.mint
+      ctx.lineWidth = 1
+      ctx.stroke()
     }
+    ctx.fillStyle = banned ? pal.redFg : pal.fg1
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, node.x, py + ph / 2 + 0.5)
   }
 
   private hitTest(sx: number, sy: number): GraphNode | null {
@@ -1533,7 +1364,6 @@ export class SynergyGraphCanvas {
           const w = this.screenToWorld(p.sx, p.sy)
           this.dragged.x = w.x
           this.dragged.y = w.y
-          if (this.opts.mode === 'global') this.simAlpha = Math.max(this.simAlpha, 0.16)
           this.cb.onHover(null, 0, 0)
           this.dirty = true
         }
